@@ -17,10 +17,7 @@ namespace Bitcask.Core
             public readonly int FileId;
             public readonly long ValuePosition;
             public readonly int ValueSize;
-            public readonly long Timestamp;
-
-            
-
+            public readonly long Timestamp;           
             public RecordMetadata(int fileId, long valuePosition, int valueSize, long timestamp)
             {
                 FileId = fileId;
@@ -174,8 +171,8 @@ namespace Bitcask.Core
             if (!_index.TryGetValue(key, out var metaData))
                 return null;           
             int fileId = metaData.FileId;
-            string fileName = $"cask.{fileId}";
-            string fileDirectory  = Path.Combine(_dbPath, fileName);
+            string fileName = getFilePath(fileId);
+            string fileDirectory  = combinePath(_dbPath, fileName);
             var fi = new FileInfo(fileDirectory);
             string strValue = "";
             if (fi.Exists && fi.Length > 0)
@@ -232,9 +229,25 @@ namespace Bitcask.Core
             bool shouldMerge = ShouldMerge(inactiveFileIds);
             if (shouldMerge == true && inactiveFileIds.Count > _maxFileLimit)
             {
-                Merge();
+                MergeFiles(inactiveFileIds);
             }
             
+
+        }
+
+        private void MergeFiles(List<int> inactiveFileIds)
+        {
+            foreach (var kvp in _index)
+            {
+                if(inactiveFileIds.Contains(kvp.Value.FileId))
+                {
+                    string key = kvp.Key;
+                    string value = Get(key);
+                    Set(key, value);
+                }
+
+
+            }
 
         }
 
@@ -250,7 +263,7 @@ do this for all the files ?*/
             //make one pass over dict, add live bytes per file id, compare against file size
             long totalRecords = 0;
             long liveRecords = 0;
-            var live = ComputeLivwBytes();
+            var live = ComputeLiveBytes();
             foreach(int id in inactiveFileIds)
             {
                long fileSize = new FileInfo(Path.Combine(_dbPath, $"Cask.{id}")).Length;
@@ -265,7 +278,7 @@ do this for all the files ?*/
 
         }
 
-        private Dictionary<int,long> ComputeLivwBytes()
+        private Dictionary<int,long> ComputeLiveBytes()
         {
             var live = new Dictionary<int, long>();
             foreach(var kvp in _index)
@@ -292,5 +305,8 @@ do this for all the files ?*/
                 OrderBy(id => id)
                 .ToList();
         }
+        
+        private string getFilePath(int fileId) => Path.Combine(_dbPath, $"cask.{fileId}");
+        private string combinePath(string dbPath, string fileName) => Path.Combine(dbPath, fileName);
     }
 }
