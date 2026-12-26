@@ -25,7 +25,6 @@ namespace Bitcask.Core
                 Timestamp = timestamp;
             }
         }
-        Dictionary<string , RecordMetadata> _index = new Dictionary<string, RecordMetadata>();
         private string _activePath;
         private readonly string _dbPath;
         private readonly int _maxFileSize;
@@ -34,6 +33,7 @@ namespace Bitcask.Core
         private const int _headerSize = 4 + 8 + 4 + 4; // CRC32 (4 bytes) + Timestamp (8 bytes) + Key Size (4 bytes) + Value Size (4 bytes)
         private const int _maxFileLimit = 4;
         private const int _deadLimit = 4;
+        Dictionary<string, RecordMetadata> _index = new Dictionary<string, RecordMetadata>();
         public BitcaskStore(string dbPath, int maxFileSize =60)
         {
             _maxFileSize=maxFileSize;
@@ -184,10 +184,14 @@ namespace Bitcask.Core
             var fileInfo = new FileInfo(_activePath);
             if (fileInfo.Exists && fileInfo.Length > _maxFileSize)
             {
-                _activePath = Path.Combine(_dbPath, $"cask.{_nextFileId++}");
+                _activePath = Path.Combine(_dbPath, $"cask.{_nextFileId}");
             }
+            // since we are creating a new active file, we should update the metadata file with the new active file id
+            string metadataPath = Path.Combine(_dbPath, "metadata.txt");
+            File.WriteAllText(metadataPath, _nextFileId.ToString());
+            _nextFileId++;
         }
-        
+
         public string Get(string key)
         {
             if (!_index.TryGetValue(key, out var metaData))
@@ -204,7 +208,6 @@ namespace Bitcask.Core
                 fs.Seek(metaData.ValuePosition, SeekOrigin.Begin);
                 byte[] byteValue = br.ReadBytes(metaData.ValueSize);
                 strValue = Encoding.UTF8.GetString(byteValue);
-
             }
             return strValue == "" ? null : strValue;
         }   
@@ -220,14 +223,24 @@ namespace Bitcask.Core
         }
         public void Merge()
         {
+            CreateMetaFile();
             //1-find the non active files
-            List<int> inactiveFileIds = GetInactiveFileIds();
+            List<int> inactiveFileIds = GetInactiveFileIds();         
             //find dead records ratio
             if (ShouldMerge(inactiveFileIds) && inactiveFileIds.Count > _maxFileLimit)
             {
                 MergeFiles(inactiveFileIds);
             }           
         }
+
+        private void CreateMetaFile()
+        {
+            if(!File.Exists(Path.Combine(_dbPath, "metadata.txt")))
+            {
+                File.WriteAllText(Path.Combine(_dbPath, "metadata.txt"), ExtractFileId(_activePath).ToString());
+            }
+        }
+
         private void MergeFiles(List<int> inactiveFileIds)
         {
             /* merge:
@@ -248,7 +261,6 @@ namespace Bitcask.Core
                     string value = Get(key);
                     var timestamp = kvp.Value.Timestamp;
                     var position = kvp.Value.ValuePosition;
-                    
                     WriteHintData(writer,key,value,timestamp,position);                                    
                 }
             }
