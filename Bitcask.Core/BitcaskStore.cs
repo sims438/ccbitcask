@@ -48,13 +48,12 @@ namespace Bitcask.Core
 
             foreach (string file in files)
             {
-
                 _activePath = file;
                 var fi = new FileInfo(_activePath);
                 int fileId = ExtractFileId(file);
                 if (fi.Exists && fi.Length > 0)
                 {
-                    using (var stream = File.OpenRead(_activePath))
+                    using (var stream = System.IO.File.OpenRead(_activePath))
                     using (var reader = new BinaryReader(stream))
                     {
                         while (stream.Position < stream.Length)
@@ -75,7 +74,6 @@ namespace Bitcask.Core
                             {
                                 break;
                             }
-
                             long valPosition = stream.Position; 
                             string key = Encoding.UTF8.GetString(keyBytes);
                             long valueLen = valSize == _tombstone ? 0 : valSize;
@@ -128,10 +126,6 @@ namespace Bitcask.Core
             }
         }
 
-        private void Truncate(string file, object recordStart)
-        {
-            throw new NotImplementedException();
-        }
 
         private int ExtractFileId(string path)
         {
@@ -145,8 +139,35 @@ namespace Bitcask.Core
             ArgumentNullException.ThrowIfNull(key);
             Byte[] record = Encode(key, value, out long timestamp, out int valueOffsetInRecord, false);       
             long recordStart = Append(record); 
-            _index[key] = new RecordMetadata(ExtractFileId(_activePath),recordStart +valueOffsetInRecord,record.Length-valueOffsetInRecord,timestamp);
+            _index[key] = new RecordMetadata(ExtractFileId(_activePath),recordStart + valueOffsetInRecord,record.Length-valueOffsetInRecord,timestamp);
         }
+        private byte[] Encode(string key, string value, out long timestamp, out int valueOffsetInRecord, bool _isDeleted)
+        {
+            //Timestamp,Key Size, Value Size,Key,Value
+
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            byte[] timestampBytes = BitConverter.GetBytes(timestamp);
+            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+            byte[] keySizeByte = BitConverter.GetBytes(keyBytes.Length);
+            byte[] valueBytes = _isDeleted ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(value);
+            valueOffsetInRecord = _headerSize + keyBytes.Length;
+            byte[] valueSizeByte = BitConverter.GetBytes(_isDeleted ? _tombstone : valueBytes.Length);
+            byte[] payload;
+            payload = timestampBytes
+                                 .Concat(keySizeByte)
+                                .Concat(valueSizeByte)
+                                .Concat(keyBytes)
+                                .Concat(valueBytes)
+                                .ToArray();
+
+            byte[] crcBytes = System.IO.Hashing.Crc32.Hash(payload);
+
+            byte[] record = crcBytes.Concat(payload).ToArray();
+
+            return record;
+        }
+        
+
 
         private void EnsureActiveFileHasRoom()
         {
@@ -165,7 +186,6 @@ namespace Bitcask.Core
             return start;
 
         }
-
         public string Get(string key)
         {
             if (!_index.TryGetValue(key, out var metaData))
@@ -196,61 +216,51 @@ namespace Bitcask.Core
             _index.Remove(key);
 
         }
-        private byte[] Encode(string key, string value, out long timestamp, out int valueOffsetInRecord,bool _isDeleted)
-        {
-            //Timestamp,Key Size, Value Size,Key,Value
-
-            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            byte[] timestampBytes = BitConverter.GetBytes(timestamp);
-            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
-            byte[] keySizeByte = BitConverter.GetBytes(keyBytes.Length);
-            byte[] valueBytes = _isDeleted ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(value);
-            valueOffsetInRecord = _headerSize + keyBytes.Length;
-            byte[] valueSizeByte = BitConverter.GetBytes(_isDeleted?_tombstone : valueBytes.Length);
-            byte[] payload;
-            payload = timestampBytes
-                                 .Concat(keySizeByte)
-                                .Concat(valueSizeByte)
-                                .Concat(keyBytes)
-                                .Concat(valueBytes)
-                                .ToArray();
-               
-            byte[] crcBytes = System.IO.Hashing.Crc32.Hash(payload);
-
-            byte[] record = crcBytes.Concat(payload).ToArray();
-
-            return record;
-        }
         public void Merge()
         {
             //1-find the non active files
             List<int> inactiveFileIds = GetInactiveFileIds();
             //find dead records ratio
-            bool shouldMerge = ShouldMerge(inactiveFileIds);
-            if (shouldMerge == true && inactiveFileIds.Count > _maxFileLimit)
+            if (ShouldMerge(inactiveFileIds) && inactiveFileIds.Count > _maxFileLimit)
             {
                 MergeFiles(inactiveFileIds);
-            }
-            
-
+            }           
         }
-
         private void MergeFiles(List<int> inactiveFileIds)
         {
+            /* merge:
+            Step 1: Match the records in the index with the records in the inactive files.
+            step 2 : If a common file is found, read the record from the inactive file and write it to the new hint file
+            step 3: hint record should contain the timestamp, key size, value size, value position and key
+            //            
+             */
+            string directory = Path.GetDirectoryName(Path.GetFullPath(_dbPath));
+            string hintPath = Path.Combine(directory, $"hint{ExtractFileId(_activePath)}");
+            using var stream = new FileStream(hintPath, FileMode.Append, FileAccess.Write);
+            using var writer = new BinaryWriter(stream);
             foreach (var kvp in _index)
             {
                 if(inactiveFileIds.Contains(kvp.Value.FileId))
                 {
                     string key = kvp.Key;
                     string value = Get(key);
-                    Set(key, value);
+                    var timestamp = kvp.Value.Timestamp;
+                    var position = kvp.Value.ValuePosition;
+                    WriteHintData(writer,key,value,timestamp,position);                                    
                 }
-
-
             }
-
         }
-
+        //timestamp, key size, value size, value position and key
+        private void WriteHintData(BinaryWriter writer,string key, string value,long timestamp, long valueOffsetInRecord)
+        {
+            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+            writer.Write(timestamp);
+            writer.Write(keyBytes.Length);
+            writer.Write(Encoding.UTF8.GetByteCount(value)); 
+            writer.Write(valueOffsetInRecord);
+            writer.Write(keyBytes);
+           
+        }
         private bool ShouldMerge(List<int> inactiveFileIds)
         {
             //dead records = tombstone + overwritten
@@ -275,9 +285,7 @@ do this for all the files ?*/
                 }
             }
             return false;          
-
         }
-
         private Dictionary<int,long> ComputeLiveBytes()
         {
             var live = new Dictionary<int, long>();
