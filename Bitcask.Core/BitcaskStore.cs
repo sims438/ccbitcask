@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
-using static System.Net.WebRequestMethods;
 
 
 namespace Bitcask.Core
@@ -42,18 +41,19 @@ namespace Bitcask.Core
             Directory.CreateDirectory(dbPath);
             List<string> files = Directory.GetFiles(dbPath, "cask.*")
                       .OrderBy(f => ExtractFileId(f)).ToList();
+            string metadataPath  = Path.Combine(dbPath, "metadata.txt");
+            string metadataValue = File.Exists(metadataPath) ? File.ReadAllText(metadataPath).Trim() : null;
             //for segmentation
             _nextFileId = files.Count == 0?1:files.Max(f =>ExtractFileId(f)+1);
-            
 
             foreach (string file in files)
             {
-                _activePath = file;
-                var fi = new FileInfo(_activePath);
+                
+                var fi = new FileInfo(file);
                 int fileId = ExtractFileId(file);
                 if (fi.Exists && fi.Length > 0)
                 {
-                    using (var stream = System.IO.File.OpenRead(_activePath))
+                    using (var stream = System.IO.File.OpenRead(file))
                     using (var reader = new BinaryReader(stream))
                     {
                         while (stream.Position < stream.Length)
@@ -113,7 +113,6 @@ namespace Bitcask.Core
 
                                 _index[key] = recordMetaData;
                             }
-
                         }
                     }
 
@@ -123,6 +122,10 @@ namespace Bitcask.Core
             {
                 _activePath = Path.Combine(dbPath, "cask.0");
                 _nextFileId = 1;
+            }
+            else
+            {
+                _activePath = metadataValue!=null ? Path.Combine(dbPath, $"cask.{metadataValue}") : files.Last(); 
             }
         }
 
@@ -166,8 +169,15 @@ namespace Bitcask.Core
 
             return record;
         }
-        
 
+        public long Append(byte[] record)
+        {
+            EnsureActiveFileHasRoom();
+            using var fs = new FileStream(_activePath, FileMode.Append);
+            long start = fs.Length;
+            fs.Write(record);
+            return start;
+        }
 
         private void EnsureActiveFileHasRoom()
         {
@@ -177,15 +187,7 @@ namespace Bitcask.Core
                 _activePath = Path.Combine(_dbPath, $"cask.{_nextFileId++}");
             }
         }
-        public long Append(byte[] record)
-        {
-            EnsureActiveFileHasRoom();
-            using var fs = new FileStream(_activePath, FileMode.Append);
-            long start = fs.Length;
-            fs.Write(record);
-            return start;
-
-        }
+        
         public string Get(string key)
         {
             if (!_index.TryGetValue(key, out var metaData))
@@ -246,6 +248,7 @@ namespace Bitcask.Core
                     string value = Get(key);
                     var timestamp = kvp.Value.Timestamp;
                     var position = kvp.Value.ValuePosition;
+                    
                     WriteHintData(writer,key,value,timestamp,position);                                    
                 }
             }
