@@ -26,6 +26,7 @@ namespace Bitcask.Core
             }
         }
         private string _activePath;
+        private string _mergeFilePath;
         private readonly string _dbPath;
         private readonly int _maxFileSize;
         private int _nextFileId;
@@ -185,13 +186,11 @@ namespace Bitcask.Core
             if (fileInfo.Exists && fileInfo.Length > _maxFileSize)
             {
                 _activePath = Path.Combine(_dbPath, $"cask.{_nextFileId}");
-            }
-            // since we are creating a new active file, we should update the metadata file with the new active file id
-            string metadataPath = Path.Combine(_dbPath, "metadata.txt");
-            File.WriteAllText(metadataPath, _nextFileId.ToString());
-            _nextFileId++;
+                string metadataPath = Path.Combine(_dbPath, "metadata.txt");
+                File.WriteAllText(metadataPath, _nextFileId.ToString());
+                _nextFileId++;
+            }            
         }
-
         public string Get(string key)
         {
             if (!_index.TryGetValue(key, out var metaData))
@@ -251,6 +250,7 @@ namespace Bitcask.Core
              */
             string directory = Path.GetDirectoryName(Path.GetFullPath(_dbPath));
             string hintPath = Path.Combine(directory, $"hint{ExtractFileId(_activePath)}");
+            _mergeFilePath = Path.Combine(_dbPath, $"cask.{_nextFileId}");
             using var stream = new FileStream(hintPath, FileMode.Append, FileAccess.Write);
             using var writer = new BinaryWriter(stream);
             foreach (var kvp in _index)
@@ -261,10 +261,29 @@ namespace Bitcask.Core
                     string value = Get(key);
                     var timestamp = kvp.Value.Timestamp;
                     var position = kvp.Value.ValuePosition;
+                    byte[] record = Encode(key, value, out long ts, out int valueOffsetInRecord, false);
+                    AppendToNewMergedFile(record);
                     WriteHintData(writer,key,value,timestamp,position);                                    
                 }
             }
         }
+
+        private void AppendToNewMergedFile(byte[] record)
+        {
+            EnsureMergeFileHasRoom();
+            using var fs = new FileStream(_mergeFilePath, FileMode.Append, FileAccess.Write);
+            fs.Write(record);
+        }
+
+        private void EnsureMergeFileHasRoom()
+        {
+            var fileInfo = new FileInfo(_mergeFilePath);
+            if (fileInfo.Exists && fileInfo.Length > _maxFileSize)
+            {
+                _mergeFilePath = Path.Combine(_dbPath, $"cask.{++_nextFileId}");
+            }
+        }
+
         //timestamp, key size, value size, value position and key
         private void WriteHintData(BinaryWriter writer,string key, string value,long timestamp, long valueOffsetInRecord)
         {
@@ -273,8 +292,7 @@ namespace Bitcask.Core
             writer.Write(keyBytes.Length);
             writer.Write(Encoding.UTF8.GetByteCount(value)); 
             writer.Write(valueOffsetInRecord);
-            writer.Write(keyBytes);
-           
+            writer.Write(keyBytes);          
         }
         private bool ShouldMerge(List<int> inactiveFileIds)
         {
