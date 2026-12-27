@@ -27,6 +27,7 @@ namespace Bitcask.Core
         }
         private string _activePath;
         private string _mergeFilePath;
+        private string _hintPath;
         private readonly string _dbPath;
         private readonly int _maxFileSize;
         private int _nextFileId;
@@ -229,7 +230,26 @@ namespace Bitcask.Core
             if (ShouldMerge(inactiveFileIds) && inactiveFileIds.Count > _maxFileLimit)
             {
                 MergeFiles(inactiveFileIds);
-            }           
+            }   
+            DeleteInactiveFiles(inactiveFileIds);
+        }
+
+        private void DeleteInactiveFiles(List<int> inactiveFileIds)
+        {
+            //Delete inactive files i.e Inactive files + old merged files + their corresponding hint files
+            foreach (int inactiveFileId in inactiveFileIds)
+            {
+                string inactiveFilePath = getFilePath(inactiveFileId);
+                string hintFilePath = Path.Combine(_dbPath, $"hint{inactiveFileId}");
+                if (File.Exists(inactiveFilePath))
+                {
+                    File.Delete(inactiveFilePath);
+                }
+                if (File.Exists(hintFilePath))
+                {
+                    File.Delete(hintFilePath);
+                }
+            }
         }
 
         private void CreateMetaFile()
@@ -249,9 +269,9 @@ namespace Bitcask.Core
             //            
              */
             string directory = Path.GetDirectoryName(Path.GetFullPath(_dbPath));
-            string hintPath = Path.Combine(directory, $"hint{ExtractFileId(_activePath)}");
+             _hintPath = Path.Combine(directory, $"hint{ExtractFileId(_activePath)}");
             _mergeFilePath = Path.Combine(_dbPath, $"cask.{_nextFileId}");
-            using var stream = new FileStream(hintPath, FileMode.Append, FileAccess.Write);
+            using var stream = new FileStream(_hintPath, FileMode.Append, FileAccess.Write);
             using var writer = new BinaryWriter(stream);
             foreach (var kvp in _index)
             {
@@ -281,6 +301,7 @@ namespace Bitcask.Core
             if (fileInfo.Exists && fileInfo.Length > _maxFileSize)
             {
                 _mergeFilePath = Path.Combine(_dbPath, $"cask.{++_nextFileId}");
+                _hintPath = Path.Combine(_dbPath, $"hint{_nextFileId}");
             }
         }
 
