@@ -1,9 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Runtime.Intrinsics.X86;
 using System.Text;
 
 
@@ -34,7 +32,7 @@ namespace Bitcask.Core
         private const int _tombstone = -1;
         private const int _headerSize = 4 + 8 + 4 + 4; // CRC32 (4 bytes) + Timestamp (8 bytes) + Key Size (4 bytes) + Value Size (4 bytes)
         private const int _maxFileLimit = 4;
-        private const int _deadLimit = 4;
+        private const double _deadLimit = 0.4;
         Dictionary<string, RecordMetadata> _index = new Dictionary<string, RecordMetadata>();
         public BitcaskStore(string dbPath, int maxFileSize =60)
         {
@@ -220,19 +218,18 @@ namespace Bitcask.Core
             if (!_index.TryGetValue(key, out var metaData))
                 return null;           
             int fileId = metaData.FileId;
-            string fileName = getFilePath(fileId);
-            string fileDirectory  = combinePath(_dbPath, fileName);
-            var fi = new FileInfo(fileDirectory);
+            string path = getFilePath(fileId);
+            var fi = new FileInfo(path);
             string strValue = "";
             if (fi.Exists && fi.Length > 0)
             {
-                using var fs = new FileStream(fileDirectory, FileMode.Open, FileAccess.Read);
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read);
                 using var br = new BinaryReader(fs);
                 fs.Seek(metaData.ValuePosition, SeekOrigin.Begin);
                 byte[] byteValue = br.ReadBytes(metaData.ValueSize);
                 strValue = Encoding.UTF8.GetString(byteValue);
             }
-            return strValue == "" ? null : strValue;
+            return strValue ;
         }   
         public void Delete(string key)
         {
@@ -253,8 +250,8 @@ namespace Bitcask.Core
             if (ShouldMerge(inactiveFileIds) && inactiveFileIds.Count > _maxFileLimit)
             {
                 MergeFiles(inactiveFileIds);
-            }   
-            DeleteInactiveFiles(inactiveFileIds);
+                DeleteInactiveFiles(inactiveFileIds);
+            }               
         }
 
         private void DeleteInactiveFiles(List<int> inactiveFileIds)
@@ -351,7 +348,7 @@ do this for all the files ?*/
             var live = ComputeLiveBytes();
             foreach(int id in inactiveFileIds)
             {
-               long fileSize = new FileInfo(Path.Combine(_dbPath, $"Cask.{id}")).Length;
+               long fileSize = new FileInfo(Path.Combine(_dbPath, $"cask.{id}")).Length;
                 if (fileSize == 0) continue;
                 long deadBytes = fileSize - live.GetValueOrDefault(id);
                 if((double)deadBytes / fileSize > _deadLimit)

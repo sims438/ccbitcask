@@ -31,6 +31,10 @@ namespace Bitcask.cli
             {
                  store.Delete(key);
             }
+            if (command == "merge")
+            {
+                store.Merge();
+            }
         }
         
 

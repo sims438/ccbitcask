@@ -1,3 +1,1 @@
-﻿TODO:
-1-Delete inactive files i.e Inactive files + old merged files + their corresponding hint files
-2-Update construstor so that _index reads from hint files + active files + non merged inactive files
+﻿
