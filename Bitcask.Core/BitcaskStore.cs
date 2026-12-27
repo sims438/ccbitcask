@@ -49,11 +49,11 @@ namespace Bitcask.Core
             _nextFileId = files.Count == 0?1:files.Max(f =>ExtractFileId(f)+1);
 
             foreach (string file in files)
-            {
-                
+            {               
                 var fi = new FileInfo(file);
                 int fileId = ExtractFileId(file);
-                if (fi.Exists && fi.Length > 0)
+                 _hintPath = Path.Combine(dbPath, $"hint{fileId}");
+                if (fi.Exists && fi.Length > 0 && !File.Exists(_hintPath))
                 {
                     using (var stream = System.IO.File.OpenRead(file))
                     using (var reader = new BinaryReader(stream))
@@ -117,6 +117,29 @@ namespace Bitcask.Core
                             }
                         }
                     }
+
+                }
+                else if (fi.Exists && fi.Length > 0 && File.Exists(_hintPath))
+                {
+                    // hint file = timestamp, key size, value size, value position and key
+                    // dict = key -> RecordMetadata(fileId, valuePosition, valueSize, timestamp)
+                    int hintFileId = fileId;
+                    using (var stream = System.IO.File.OpenRead(_hintPath))
+                    using (var reader = new BinaryReader(stream))
+                    {
+                        while (stream.Position < stream.Length)
+                        {
+                            long timestamp = reader.ReadInt64();
+                            int keySize = reader.ReadInt32();
+                            int valueSize = reader.ReadInt32();
+                            long valuePosition = reader.ReadInt64();
+                            byte[] keyBytes = reader.ReadBytes(keySize);
+                            string key = Encoding.UTF8.GetString(keyBytes);
+                            var recordMetaData = new RecordMetadata(hintFileId, valuePosition, valueSize, timestamp);
+                            _index[key] = recordMetaData;
+                        }
+                    }
+
 
                 }
             }
@@ -251,7 +274,6 @@ namespace Bitcask.Core
                 }
             }
         }
-
         private void CreateMetaFile()
         {
             if(!File.Exists(Path.Combine(_dbPath, "metadata.txt")))
@@ -287,7 +309,6 @@ namespace Bitcask.Core
                 }
             }
         }
-
         private void AppendToNewMergedFile(byte[] record)
         {
             EnsureMergeFileHasRoom();
